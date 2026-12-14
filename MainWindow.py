@@ -1,5 +1,4 @@
 import csv
-from curses import window
 import os
 import time
 import PySimpleGUI as sg
@@ -39,7 +38,22 @@ def create_window(header=None, data=None, filename_str=''):
         ],
         [
             sg.Listbox(
-                values=[], enable_events=True, size=(40, 20), key='-FILE LIST-'
+                values=[], enable_events=True, size=(40, 18), key='-FILE LIST-'
+            )
+        ],
+        [sg.Text('Target Medical Column:')],
+        [
+            sg.Combo(
+                [
+                    'All Medical Columns',
+                    'Medical Condition',
+                    'Medication',
+                    'Test Results',
+                ],
+                default_value='All Medical Columns',
+                key='-TARGET-COL-',
+                readonly=True,
+                size=(32, 1),
             )
         ],
         [sg.Text('Search Pattern (O (n * m) complexity):')],
@@ -72,7 +86,7 @@ def create_window(header=None, data=None, filename_str=''):
             )
         ],
         [sg.Text('Search Result:', font=('Helvetica', 10, 'bold'))],
-        [sg.Multiline(size=(40, 5), key='-SEARCH-RESULT-', disabled=True)],
+        [sg.Multiline(size=(50, 8), key='-SEARCH-RESULT-', disabled=True)],
     ]
 
     layout = [
@@ -89,9 +103,9 @@ def create_window(header=None, data=None, filename_str=''):
         layout,
         resizable=True,
         finalize=True,
-        size=(850, 600),
+        size=(850, 620),
     )
-    window.set_min_size((850, 600))
+    window.set_min_size((850, 620))
     return window
 
 
@@ -99,6 +113,7 @@ def create_window(header=None, data=None, filename_str=''):
 window = create_window()
 current_csv_data = []
 current_folder = ''
+header = []
 
 while True:
     event, values = window.read()
@@ -111,18 +126,20 @@ while True:
         current_folder = values['-FOLDER-']
         try:
             file_list = os.listdir(current_folder)
-        except:
+        except Exception:
             file_list = []
 
         fnames = [
             f
             for f in file_list
             if os.path.isfile(os.path.join(current_folder, f))
-            and f.lower().endswith(('.csv'))
+            and f.lower().endswith('.csv')
         ]
         window['-FILE LIST-'].update(fnames)
 
     elif event == '-FILE LIST-':  # A file was chosen from the listbox
+        if not values['-FILE LIST-']:
+            continue
         try:
             selected_file = values['-FILE LIST-'][0]
             filename = os.path.join(current_folder, selected_file)
@@ -139,10 +156,11 @@ while True:
             folder_val = current_folder
             file_items = window['-FILE LIST-'].get_list_values()
             pattern_val = values.get('-PATTERN-', '')
+            target_col_val = values.get('-TARGET-COL-', 'All Medical Columns')
 
             window.close()
 
-            # Re-create window with 15+ column headers & data
+            # Re-create window with column headers & data
             window = create_window(
                 header=header, data=current_csv_data, filename_str=selected_file
             )
@@ -151,6 +169,7 @@ while True:
             window['-FOLDER-'].update(folder_val)
             window['-FILE LIST-'].update(file_items)
             window['-PATTERN-'].update(pattern_val)
+            window['-TARGET-COL-'].update(target_col_val)
             window['-SEARCH-RESULT-'].update(
                 f'Loaded {len(current_csv_data)} rows and {len(header)} columns successfully.'
             )
@@ -168,34 +187,78 @@ while True:
             window['-SEARCH-RESULT-'].update('No CSV data loaded to search.')
             continue
 
-        # Start timing the search execution
-        start_time = time.perf_counter()
+        # Batasi pencarian hanya pada kolom medis yang dipilih
+        selected_filter = values.get('-TARGET-COL-', 'All Medical Columns')
+        if selected_filter == 'All Medical Columns':
+            target_columns = {'Medical Condition',
+                              'Medication', 'Test Results'}
+        else:
+            target_columns = {selected_filter}
 
+        target_indices = [
+            idx for idx, col in enumerate(header) if col.strip() in target_columns
+        ]
+
+        # Fallback ke semua kolom jika dataset tidak memiliki header medis tersebut
+        if not target_indices:
+            target_indices = list(range(len(header)))
+
+        start_time = time.perf_counter()
         total_matches = 0
         match_summary = []
+        csv_export_rows = []
+        search_pattern = pattern.lower()
 
         for row_index, row in enumerate(current_csv_data):
-            row_text = ','.join(str(cell) for cell in row)
-            indices = naive_search(row_text, pattern)
-            if indices:
-                total_matches += len(indices)
-                match_summary.append(
-                    f'Row {row_index + 1}: Found at indices {indices}')
+            for col_index in target_indices:
+                if col_index < len(row):
+                    cell_text = str(row[col_index])
+                    indices = naive_search(cell_text.lower(), search_pattern)
+                    if indices:
+                        total_matches += len(indices)
+                        col_name = (
+                            header[col_index]
+                            if col_index < len(header)
+                            else f'Col {col_index + 1}'
+                        )
+                        match_summary.append(
+                            f"Row {row_index + 1} [{col_name}]: '{cell_text}' (index {indices})"
+                        )
+                        csv_export_rows.append(
+                            [row_index + 1, col_name,
+                                cell_text, str(indices)] + row
+                        )
 
-        # Stop timing
-        end_time = time.perf_counter()
-        elapsed_time_ms = (end_time - start_time) * \
-            1000  # Convert to milliseconds
+        elapsed_time_ms = (time.perf_counter() - start_time) * 1000
+
+        # Simpan hasil pencarian ke file CSV (mode 'w' otomatis overwrite jika sudah ada)
+        save_dir = current_folder if os.path.isdir(
+            current_folder) else os.getcwd()
+        output_csv_path = os.path.join(save_dir, 'search_results.csv')
+
+        try:
+            with open(output_csv_path, mode='w', newline='', encoding='utf-8') as out_file:
+                writer = csv.writer(out_file)
+                writer.writerow(
+                    ['Row', 'Matched Column', 'Matched Value',
+                        'Match Indices'] + header
+                )
+                writer.writerows(csv_export_rows)
+            save_status = f'Saved (overwritten) to: {output_csv_path}'
+        except Exception as e:
+            save_status = f'Failed to save CSV: {e}'
 
         if total_matches == 0:
             output_str = (
-                f"No occurrences of '{pattern}' found in the CSV data.\n"
-                f'Search Time: {elapsed_time_ms:.4f} ms'
+                f"No occurrences of '{pattern}' found in selected medical columns.\n"
+                f'Search Time: {elapsed_time_ms:.4f} ms\n'
+                f'{save_status}'
             )
         else:
             output_str = (
                 f"Found {total_matches} occurrences of '{pattern}' in {elapsed_time_ms:.4f} ms.\n"
-                + '\n'.join(match_summary[:10])
+                f'{save_status}\n'
+                + '\n'.join(match_summary[:20])
             )
 
         window['-SEARCH-RESULT-'].update(output_str)
