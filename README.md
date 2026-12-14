@@ -1,4 +1,4 @@
-Project TUBES AKA Reza M. Akbar (103012680034) - Wijdan Ardra Fulvian (103012680018)
+Project TUBES AKA Reza M. Akbar (103012680034) - Wijdan Ardra Fulvian (103012680018) - Aisyah Putri Nuraini (103012680047)
 
 BS1IF-50-EXT02	RIE	
 
