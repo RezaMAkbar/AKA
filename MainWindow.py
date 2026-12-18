@@ -396,9 +396,13 @@ while True:
             figure.savefig(output_png_path)
             window['-SEARCH-RESULT-'].update(
                 f'Benchmark chart saved to: {output_png_path}')
+            sg.popup_quick_message(
+                f'Chart saved to:\n{output_png_path}', auto_close_duration=3
+            )
         except Exception as e:
             window['-SEARCH-RESULT-'].update(
                 f'Failed to save benchmark chart: {e}')
+            sg.popup_error(f'Failed to save chart: {e}')
 
     elif event == 'Search':
         pattern = values.get('-PATTERN-', '')
